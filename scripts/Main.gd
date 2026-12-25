@@ -293,9 +293,15 @@ func show_levels() -> void:
 
 	var cols := 5
 	var pad := s.x * 0.045
-	var gap := s.x * 0.022
-	var cell := (s.x - pad * 2.0 - gap * float(cols - 1)) / float(cols)
-	var grid_top := s.y * 0.14
+	var gap := s.x * 0.024
+	var rows := int(ceil(float(levels.size()) / float(cols)))
+	var grid_top := s.y * 0.145
+	var grid_bottom := s.y * 0.955
+	var cell_w := (s.x - pad * 2.0 - gap * float(cols - 1)) / float(cols)
+	var cell_h := (grid_bottom - grid_top - gap * float(rows - 1)) / float(rows)
+	var cell: float = minf(cell_w, cell_h)
+	var grid_w := float(cols) * cell + float(cols - 1) * gap
+	var x0 := (s.x - grid_w) * 0.5
 	for i in range(levels.size()):
 		var n := i + 1
 		var col := i % cols
@@ -304,7 +310,7 @@ func show_levels() -> void:
 		var col_btn := Color("ff5c9e") if unlocked else Color("4a3b63")
 		var b := _button(str(n), int(cell * 0.40), col_btn)
 		b.size = Vector2(cell, cell)
-		b.position = Vector2(pad + float(col) * (cell + gap), grid_top + float(row) * (cell + gap + s.x * 0.03))
+		b.position = Vector2(x0 + float(col) * (cell + gap), grid_top + float(row) * (cell + gap))
 		b.disabled = not unlocked
 		var lvl_n := n
 		b.pressed.connect(func() -> void:
@@ -312,7 +318,7 @@ func show_levels() -> void:
 			start_level(lvl_n))
 		add_child(b)
 		if Progress.stars.has(n):
-			var st := _label("★%d" % int(Progress.stars[n]), int(cell * 0.24), GOLD)
+			var st := _label("★%d" % int(Progress.stars[n]), int(cell * 0.22), GOLD)
 			st.position = b.position + Vector2(0, cell * 0.66)
 			st.size = Vector2(cell, cell * 0.3)
 			add_child(st)
@@ -381,16 +387,16 @@ func start_level(n: int) -> void:
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(board)
 
-	vial_layer = Control.new()
-	vial_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vial_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	board.add_child(vial_layer)
-
 	var board_panel := _panel(Color(0.20, 0.12, 0.30, 0.30), 34, 0.16)
 	board_panel.position = Vector2(s.x * 0.045, s.y * 0.165)
 	board_panel.size = Vector2(s.x * 0.91, s.y * 0.68)
 	board_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	board.add_child(board_panel)
+
+	vial_layer = Control.new()
+	vial_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vial_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board.add_child(vial_layer)
 
 	_build_vials()
 

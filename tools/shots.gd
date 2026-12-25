@@ -51,23 +51,19 @@ func _go() -> void:
 	await create_timer(0.6).timeout
 	await _shot("06_late_level")
 
-	# fake a win card by solving level 1 quickly
-	main.start_level(1)
-	await create_timer(0.3).timeout
-	for i in range(3):
-		main._on_vial_tapped(i)
-	for i in range(60):
-		if main.won:
-			break
-		var mv2: Array = main._find_hint()
-		if mv2.size() != 2:
-			break
-		main._on_vial_tapped(int(mv2[0]))
-		await process_frame
-		main._on_vial_tapped(int(mv2[1]))
-		while main.busy:
-			await create_timer(0.05).timeout
-	await create_timer(0.8).timeout
+	# win card (call the real overlay builder)
+	main.start_level(2)
+	await create_timer(0.4).timeout
+	main._show_win(3, 9)
+	await create_timer(1.0).timeout
 	await _shot("07_win")
+
+	# hint highlight
+	main.start_level(6)
+	await create_timer(0.4).timeout
+	main._on_hint()
+	await create_timer(0.18).timeout
+	await _shot("08_hint")
+
 	print("done -> ", out_dir)
 	quit()
