@@ -54,6 +54,31 @@ jobs:
             -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
             -dname "CN=Slime Jam Sort, OU=Games, O=Slime Studio, L=Frankfurt, C=DE"
 
+      - name: Configure Godot editor settings for the Android exporter
+        run: |
+          set -e
+          # The container sets HOME=/github/home, so Godot's editor settings are
+          # empty there even though the image pre-configures /root/.config/godot.
+          # We rebuild them with auto-detected paths.
+          JAVA_HOME_PATH="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+          GODOT_MINOR="$(godot --version | cut -d. -f1,2)"
+          mkdir -p "$HOME/.config/godot"
+          CFG="$HOME/.config/godot/editor_settings-${GODOT_MINOR}.tres"
+          {
+            echo '[gd_resource type="EditorSettings" format=3]'
+            echo ''
+            echo '[resource]'
+            echo "export/android/java_sdk_path = \"${JAVA_HOME_PATH}\""
+            echo "export/android/android_sdk_path = \"${ANDROID_HOME}\""
+            echo 'export/android/debug_keystore = "/root/debug.keystore"'
+            echo 'export/android/debug_keystore_user = "androiddebugkey"'
+            echo 'export/android/debug_keystore_pass = "android"'
+            echo 'export/android/force_system_user = false'
+            echo 'export/android/shutdown_adb_on_exit = true'
+          } > "$CFG"
+          echo "--- $CFG"; cat "$CFG"
+          echo "JAVA_HOME_PATH=$JAVA_HOME_PATH ANDROID_HOME=$ANDROID_HOME"
+
       - name: Import project resources (headless)
         run: godot --headless --path . --import
 
