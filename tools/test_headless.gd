@@ -1,7 +1,8 @@
 extends SceneTree
-## Headless smoke test: boots the real scene, builds every level, plays a few
-## pours through the real input path and finishes level 1 to exercise the win
-## flow. Run: godot --headless --path . --script res://tools/test_headless.gd
+## Headless smoke/QA test for Slime Jam Sort v1.1
+## Boots the real scene, builds every level, plays real pours through the input
+## path, solves levels with a BFS solver, and exercises the meta systems.
+## Run: godot --headless --path . --script res://tools/test_headless.gd
 
 var main: Control
 var prog: Node
@@ -14,8 +15,7 @@ func _fail(msg: String) -> void:
 	failures.append(msg)
 	print("FAIL: ", msg)
 
-
-# ---------------------------------------------------------------- solver (test only)
+# ---------------------------------------------------------------- solver
 func _key(board: Array) -> String:
 	var parts: Array[String] = []
 	for v in board:
@@ -37,6 +37,15 @@ func _solved(board: Array, cap: int) -> bool:
 			if c != a[0]:
 				return false
 	return true
+
+func _top_run_count(arr: Array, c: int) -> int:
+	var k := 0
+	for i in range(arr.size() - 1, -1, -1):
+		if int(arr[i]) == c:
+			k += 1
+		else:
+			break
+	return k
 
 func _pour_copy(board: Array, s: int, t: int, cap: int) -> Variant:
 	if s == t:
@@ -68,16 +77,7 @@ func _pour_copy(board: Array, s: int, t: int, cap: int) -> Variant:
 			out.append((board[i] as Array).duplicate())
 	return out
 
-func _top_run_count(arr: Array, c: int) -> int:
-	var k := 0
-	for i in range(arr.size() - 1, -1, -1):
-		if int(arr[i]) == c:
-			k += 1
-		else:
-			break
-	return k
-
-func _solve(board: Array, cap: int, limit: int = 60000) -> Array:
+func _solve(board: Array, cap: int, limit: int = 80000) -> Array:
 	var queue: Array = [[board, []]]
 	var seen := {_key(board): true}
 	var nodes := 0
@@ -111,10 +111,15 @@ func _play_solution(path: Array) -> bool:
 		while main.busy and waited < 4.0:
 			await create_timer(0.04).timeout
 			waited += 0.04
-		if not main.busy and main.moves == 0:
-			return false
 	return main.won
 
+func _settle() -> void:
+	var waited := 0.0
+	while main.busy and waited < 4.0:
+		await create_timer(0.04).timeout
+		waited += 0.04
+
+# ---------------------------------------------------------------- main test
 func _run() -> void:
 	Engine.time_scale = 4.0
 	var scene: PackedScene = load("res://scenes/Main.tscn")
@@ -128,11 +133,15 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 
-	if main.levels.size() != 40:
-		_fail("expected 40 levels, got %d" % main.levels.size())
+	var total: int = main.levels.size()
+	if total < 40:
+		_fail("expected at least 40 levels, got %d" % total)
+	if main.chapter_names.size() < 6:
+		_fail("expected 6 chapters, got %d" % main.chapter_names.size())
+	print("content: %d levels / %d chapters" % [total, main.chapter_names.size()])
 
-	# 1) every level builds a full board without errors
-	for n in range(1, main.levels.size() + 1):
+	# 1) every level builds a valid board
+	for n in range(1, total + 1):
 		main.start_level(n)
 		await process_frame
 		var expect: int = (main.levels[n - 1]["vials"] as Array).size()
@@ -143,15 +152,14 @@ func _run() -> void:
 		for v in main.vials:
 			if (v as Array).size() > main.cap:
 				_fail("level %d overflows a jar" % n)
-	print("built all %d levels" % main.levels.size())
+	print("built all %d levels" % total)
 
-	# 2) block illegal moves
+	# 2) illegal moves are rejected
 	main.start_level(1)
 	await process_frame
 	var before: int = main.moves
 	main._on_vial_tapped(0)
 	var chosen: int = main.selected
-	# try pouring into a jar with a different top colour -> must be rejected
 	for t in range(main.vials.size()):
 		if t != chosen and not main._can_pour(chosen, t):
 			main._on_vial_tapped(t)
@@ -161,9 +169,8 @@ func _run() -> void:
 		_fail("illegal pour was accepted")
 	print("illegal move rejected ok")
 
-	# 3) solve levels 1-4 with a real solver, then replay the solution through
-	#    the actual tap -> pour -> win flow
-	for n in [1, 2, 3, 4]:
+	# 3) solve levels with a real solver, replaying through the tap path
+	for n in [1, 2, 5, 13, 27]:
 		main.start_level(n)
 		await process_frame
 		var board: Array = []
@@ -175,31 +182,70 @@ func _run() -> void:
 			continue
 		var ok: bool = await _play_solution(path)
 		if ok:
-			print("level %d solved via UI in %d moves (par %d)" % [n, main.moves, main.par])
+			print("level %d solved via UI in %d moves (par %d, coins %d)" % [n, main.moves, main.par, prog.coins])
 		else:
 			_fail("level %d did not register a win after a valid solution" % n)
-		await create_timer(0.5).timeout
+		await create_timer(0.6).timeout
 
-	# 4) undo + hint + reset paths
+	# 4) unlock progression + chapter maths
+	if int(prog.unlocked_level) < 6:
+		_fail("progress did not unlock forward (unlocked=%d)" % int(prog.unlocked_level))
+	if int(prog.coins) <= 0:
+		_fail("coins were not awarded")
+	if int(prog.chapter_of(23)) != 3:
+		_fail("chapter_of(23) != 3")
+	if not bool(prog.chapter_unlocked(1)):
+		_fail("chapter 1 should be unlocked")
+	print("progress ok: unlocked=%d coins=%d stars=%d" % [int(prog.unlocked_level), int(prog.coins), int(prog.star_total())])
+
+	# 5) undo / hint / extra jar booster
 	main.start_level(2)
 	await process_frame
-	var mv2: Array = main._find_hint()
-	main._on_vial_tapped(int(mv2[0]))
+	var mv: Array = main._find_hint()
+	main._on_vial_tapped(int(mv[0]))
 	await process_frame
-	main._on_vial_tapped(int(mv2[1]))
+	main._on_vial_tapped(int(mv[1]))
 	await create_timer(1.2).timeout
+	var after_pour: int = main.moves
 	main._on_undo()
 	await process_frame
+	if main.moves != after_pour - 1:
+		_fail("undo did not restore the move counter")
 	main._on_hint()
 	await process_frame
-	print("undo/hint paths ok, moves=%d history=%d" % [main.moves, main.history.size()])
+	prog.add_coins(100)
+	var jars_before: int = main.vials.size()
+	main._on_add_jar()
+	await create_timer(0.4).timeout
+	if main.vials.size() != jars_before + 1:
+		_fail("extra jar booster did not add a jar")
+	if main.vial_nodes.size() != main.vials.size():
+		_fail("vial nodes out of sync after booster")
+	print("undo/hint/booster ok (jars=%d, coins=%d)" % [main.vials.size(), int(prog.coins)])
 
-	# 5) menu + level select screens
+	# 6) colour-blind palette actually swaps colours
+	prog.colorblind = true
+	main.start_level(3)
+	await process_frame
+	var pal: Array = main._palette()
+	if pal.size() < 10:
+		_fail("colour-blind palette too small")
+	if pal[0] != main.PALETTE_CB[0]:
+		_fail("colour-blind palette not applied")
+	prog.colorblind = false
+	print("colour-blind palette ok")
+
+	# 7) every screen builds
 	main.show_menu()
 	await process_frame
-	main.show_levels()
+	main.show_chapters()
 	await process_frame
-	print("menu + level select ok")
+	main.show_levels(2)
+	await process_frame
+	main.show_settings()
+	await process_frame
+	prog.save_game()
+	print("menu / chapters / levels / settings screens ok")
 
 	print("\n==== RESULT: %s (%d failures) ====" % ["PASS" if failures.is_empty() else "FAIL", failures.size()])
 	quit(0 if failures.is_empty() else 1)
