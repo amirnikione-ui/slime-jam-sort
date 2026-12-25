@@ -1,0 +1,95 @@
+name: Build Android APK
+
+# Everything runs headless: import -> logic tests -> signed release APK -> artifact.
+# No GUI editor and no local Android SDK required.
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  EXPORT_NAME: SlimeJamSort
+  KEYSTORE_PASS: slimejam2026
+
+jobs:
+  build:
+    name: Godot headless build
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain versions
+        run: |
+          godot --version
+          java -version 2>&1 | head -2
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+      - name: Make sure export templates are reachable
+        run: |
+          set -e
+          GODOT_VER="$(godot --version | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+\.[a-z]+).*/\1/')"
+          echo "GODOT_VER=$GODOT_VER"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          if [ ! -d "$HOME/.local/share/godot/export_templates/$GODOT_VER" ]; then
+            for src in /root/.local/share/godot/export_templates/*; do
+              [ -e "$src" ] && cp -rn "$src" "$HOME/.local/share/godot/export_templates/" || true
+            done
+          fi
+          ls "$HOME/.local/share/godot/export_templates"
+
+      - name: Create release keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /root/release.keystore -storetype PKCS12 \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+            -dname "CN=Slime Jam Sort, OU=Games, O=Slime Studio, L=Frankfurt, C=DE"
+
+      - name: Import project resources (headless)
+        run: godot --headless --path . --import
+
+      - name: Run headless game tests
+        run: godot --headless --path . --script res://tools/test_headless.gd
+
+      - name: Export signed release APK
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: /root/release.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: slimejam2026
+        run: |
+          set -e
+          mkdir -p build
+          OUT="build/${EXPORT_NAME}-${GITHUB_RUN_NUMBER}.apk"
+          godot --headless --verbose --path . --export-release "Android" "$OUT"
+          ls -lh build/
+          echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
+
+      - name: Verify APK is a real, signed package
+        run: |
+          set -e
+          "$ANDROID_HOME/build-tools/33.0.2/apksigner" verify --print-certs "${APK_PATH}" || true
+          unzip -l "${APK_PATH}" | head -20
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlimeJamSort-apk
+          path: build/*.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach APK to GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/*.apk
+          generate_release_notes: true

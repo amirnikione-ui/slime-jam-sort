@@ -1,0 +1,15 @@
+# Godot 4
+.godot/
+export_credentials.cfg
+*.translation
+
+# Build output
+build/
+*.apk
+*.aab
+*.pck
+*.zip
+
+# OS junk
+.DS_Store
+Thumbs.db
